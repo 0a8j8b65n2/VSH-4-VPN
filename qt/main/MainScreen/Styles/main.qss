@@ -1,0 +1,136 @@
+QWidget {
+    font-family: "Inter", "Segoe UI", sans-serif;
+    color: #f4f6ff;
+}
+
+QWidget#mainScreen {
+    background: #080f24;
+}
+
+QLabel#logoMark {
+    background: #3864ef;
+    color: #ffffff;
+    border-radius: 11px;
+    font-size: 21px;
+    font-weight: 800;
+}
+
+QLabel#brandName {
+    color: #f6f8ff;
+    font-size: 17px;
+    font-weight: 750;
+    letter-spacing: 1px;
+}
+
+QLabel#brandSubtitle {
+    color: #71809f;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 1.5px;
+}
+
+QPushButton#menuButton {
+    background: #111c38;
+    border: 1px solid #1c2a4b;
+    border-radius: 12px;
+    color: #dce5ff;
+    font-size: 25px;
+    padding-bottom: 8px;
+}
+
+QPushButton#menuButton:hover {
+    background: #1a2b50;
+}
+
+QLabel#statusLabel {
+    color: #e9edfa;
+    font-size: 14px;
+    font-weight: 650;
+}
+
+QLabel#statusDot {
+    background: #66738f;
+    border-radius: 4px;
+}
+
+QLabel#statusDot[connected="true"] {
+    background: #38d69a;
+}
+
+QLabel#mutedText {
+    color: #8290ae;
+    font-size: 11px;
+}
+
+QLabel#sectionTitle {
+    color: #8290ae;
+    font-size: 10px;
+    font-weight: 750;
+    letter-spacing: 1.5px;
+}
+
+QPushButton#textButton {
+    background: transparent;
+    border: none;
+    color: #7e9bff;
+    font-size: 11px;
+    font-weight: 650;
+    padding: 3px 0;
+}
+
+QPushButton#textButton:hover {
+    color: #a8b9ff;
+}
+
+QFrame#serverCard, QFrame#downloadCard, QFrame#uploadCard {
+    background: #101b36;
+    border: 1px solid #1d2b4b;
+    border-radius: 16px;
+}
+
+QLabel#serverFlag {
+    background: #1b2b4d;
+    border-radius: 12px;
+    font-size: 22px;
+}
+
+QLabel#serverCountry {
+    color: #f0f3ff;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+QLabel#serverReady {
+    color: #91a0bd;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: 1px;
+}
+
+QLabel#serverReady[online="true"] {
+    color: #39d99c;
+}
+
+QLabel#trafficIcon {
+    color: #7e9bff;
+    font-size: 17px;
+    font-weight: 700;
+}
+
+QLabel#trafficValue {
+    color: #f4f6ff;
+    font-size: 20px;
+    font-weight: 750;
+}
+
+QLabel#tinyMutedText {
+    color: #657493;
+    font-size: 9px;
+}
+
+QLabel#footerText {
+    color: #52617f;
+    font-size: 8px;
+    font-weight: 700;
+    letter-spacing: 1.4px;
+}
