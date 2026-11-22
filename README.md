@@ -1,33 +1,33 @@
 # VSH&4 VPN — Qt Widgets
-Когда то я обещал что сделю на основе VSH vpn, видимо, пришло время
+I promised to build something based on VSH VPN, and it seems the time has come.
 ---
-## Требования
-- Qt 6.4 или новее
+## Requirements
+- Qt 6.4 or newer
 - CMake 3.21+
 - C++17
-- Компилятор C++ (MSVC, MinGW или GCC)
+- C++ compiler (MSVC, MinGW, or GCC)
 
-## Сборка
+## Building
 
-Из папки `qt/main`:
+From the `qt/main` directory:
 
 ```bash
 cmake -S . -B build
 cmake --build build
 ```
 
-Запуск:
+Running:
 
 ```bash
 ./build/VSHVPN
 ```
 
-На Windows исполняемый файл будет находиться в каталоге сборки (например, `build/Debug/VSHVPN.exe`).
+On Windows, the executable will be located in the build directory (e.g., `build/Debug/VSHVPN.exe`).
 
-## Структура
-- `main.cpp` — запуск приложения
-- `MainScreen/` — главный экран
-- `MainScreen/Components/` — переиспользуемые UI-компоненты
-- `MainScreen/Styles/` — стили интерфейса
+## Structure
+- `main.cpp` — application entry point
+- `MainScreen/` — main screen
+- `MainScreen/Components/` — reusable UI components
+- `MainScreen/Styles/` — interface styles
 
-Пока что только интерфейс
+For now, this is just the interface.
