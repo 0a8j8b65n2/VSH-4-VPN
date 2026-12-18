@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=VSH VPN
+Comment=Приватное VPN-подключение
+Exec=vshvpn
+Icon=vshvpn
+Terminal=false
+Categories=Network;Utility;
+StartupWMClass=vshvpn

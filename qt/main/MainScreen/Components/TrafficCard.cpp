@@ -1,5 +1,6 @@
 #include "TrafficCard.h"
 
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QVBoxLayout>
 
@@ -16,22 +17,27 @@ TrafficCard::TrafficCard(const QString &icon, const QString &title, const QStrin
 
     auto *topRow = new QHBoxLayout;
     auto *iconLabel = new QLabel(icon);
-    iconLabel->setObjectName("trafficIcon");
+    iconLabel->setObjectName(QStringLiteral("trafficIcon"));
 
     auto *titleLabel = new QLabel(title);
-    titleLabel->setObjectName("mutedText");
+    titleLabel->setObjectName(QStringLiteral("mutedText"));
 
     topRow->addWidget(iconLabel);
     topRow->addWidget(titleLabel);
     topRow->addStretch();
 
-    auto *valueLabel = new QLabel(value);
-    valueLabel->setObjectName("trafficValue");
+    m_valueLabel = new QLabel(value);
+    m_valueLabel->setObjectName(QStringLiteral("trafficValue"));
 
-    auto *unitLabel = new QLabel("За текущий сеанс");
-    unitLabel->setObjectName("tinyMutedText");
+    auto *unitLabel = new QLabel(QStringLiteral("За текущий сеанс"));
+    unitLabel->setObjectName(QStringLiteral("tinyMutedText"));
 
     layout->addLayout(topRow);
-    layout->addWidget(valueLabel);
+    layout->addWidget(m_valueLabel);
     layout->addWidget(unitLabel);
+}
+
+void TrafficCard::setValue(const QString &value)
+{
+    m_valueLabel->setText(value);
 }

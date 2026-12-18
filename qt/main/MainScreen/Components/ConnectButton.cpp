@@ -6,7 +6,7 @@
 ConnectButton::ConnectButton(QWidget *parent)
     : QPushButton(parent)
 {
-    setObjectName("connectButton");
+    setObjectName(QStringLiteral("connectButton"));
     setCursor(Qt::PointingHandCursor);
     setCheckable(false);
     setFocusPolicy(Qt::NoFocus);
@@ -15,6 +15,12 @@ ConnectButton::ConnectButton(QWidget *parent)
 void ConnectButton::setConnected(bool value)
 {
     connected = value;
+    update();
+}
+
+void ConnectButton::setLightTheme(bool light)
+{
+    lightTheme = light;
     update();
 }
 
@@ -27,10 +33,20 @@ void ConnectButton::paintEvent(QPaintEvent *event)
 
     const QRectF circleRect = QRectF(rect()).adjusted(5, 5, -5, -5);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(connected ? QColor("#123e66") : QColor("#102d55"));
+
+    QColor fill;
+    QColor iconColor;
+    if (lightTheme) {
+        fill = connected ? QColor(QStringLiteral("#3864ef")) : QColor(QStringLiteral("#dfe8ff"));
+        iconColor = connected ? QColor(QStringLiteral("#ffffff")) : QColor(QStringLiteral("#3864ef"));
+    } else {
+        fill = connected ? QColor(QStringLiteral("#123e66")) : QColor(QStringLiteral("#102d55"));
+        iconColor = QColor(QStringLiteral("#f4f7ff"));
+    }
+    painter.setBrush(fill);
     painter.drawEllipse(circleRect);
 
-    QPen iconPen(QColor("#f4f7ff"), 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    QPen iconPen(iconColor, 5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     painter.setPen(iconPen);
     painter.setBrush(Qt::NoBrush);
 
