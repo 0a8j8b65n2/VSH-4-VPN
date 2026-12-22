@@ -85,7 +85,7 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 
 func (a *API) connect(raw, bridge json.RawMessage, bridges []json.RawMessage, autoBridge, system bool) (any, error) {
 	a.disconnect()
-	session, err := startSession(raw, bridge, bridges, autoBridge)
+	session, err := establishSession(raw, bridge, bridges, autoBridge)
 	if err != nil {
 		return nil, err
 	}

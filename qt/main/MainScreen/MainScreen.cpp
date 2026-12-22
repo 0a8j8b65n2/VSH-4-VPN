@@ -340,6 +340,9 @@ void MainScreen::setConnectedUi(const QJsonObject &result)
     const QString bridgeServer = result.value(QStringLiteral("bridge_server")).toString();
     if (!bridgeServer.isEmpty())
         m_proxyInfo += QStringLiteral(" · мост ") + bridgeServer;
+    const QString exitIp = result.value(QStringLiteral("exit_ip")).toString();
+    if (!exitIp.isEmpty())
+        m_proxyInfo += QStringLiteral(" · IP ") + exitIp;
 
     statusLabel->setText(QStringLiteral("Подключено"));
     setStatusHint(m_proxyInfo);

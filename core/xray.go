@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,8 @@ type Session struct {
 	mixedPort    int
 	server       string
 	bridgeServer string
+	exitIP       string
+	logPath      string
 	protocol     string
 	network      string
 	security     string
@@ -35,11 +38,31 @@ type Session struct {
 func (s *Session) close() {
 	s.mu.Lock()
 	inst := s.instance
+	logPath := s.logPath
 	s.instance = nil
 	s.stats = nil
+	s.logPath = ""
 	s.mu.Unlock()
 	if inst != nil {
 		_ = inst.Close()
+	}
+	if logPath != "" {
+		_ = os.Remove(logPath)
+	}
+}
+
+func (s *Session) resetTraffic() {
+	s.mu.Lock()
+	manager := s.stats
+	tag := s.outboundTag
+	s.mu.Unlock()
+	if manager == nil || tag == "" {
+		return
+	}
+	for _, direction := range []string{"uplink", "downlink"} {
+		if counter := manager.GetCounter("outbound>>>" + tag + ">>>traffic>>>" + direction); counter != nil {
+			counter.Set(0)
+		}
 	}
 }
 
@@ -51,6 +74,7 @@ func (s *Session) info() map[string]any {
 		"outbound_tag":  s.outboundTag,
 		"server":        s.server,
 		"bridge_server": s.bridgeServer,
+		"exit_ip":       s.exitIP,
 		"protocol":      s.protocol,
 		"network":       s.network,
 		"security":      s.security,
@@ -435,36 +459,102 @@ func probeTCP(address string, timeout time.Duration) bool {
 	return true
 }
 
-func chooseBridge(targetServer string, bridgeRaw []byte, candidates []json.RawMessage, autoBridge bool) (map[string]any, string, error) {
+type connAttempt struct {
+	outbound map[string]any
+	server   string
+}
+
+func (a connAttempt) label() string {
+	if a.server == "" {
+		return "напрямую"
+	}
+	return "через мост " + a.server
+}
+
+func buildAttempts(targetServer string, bridgeRaw json.RawMessage, candidates []json.RawMessage, autoBridge bool) ([]connAttempt, error) {
 	if len(bytes.TrimSpace(bridgeRaw)) > 0 {
 		outbound, server, err := prepareBridgeOutbound(bridgeRaw)
 		if err != nil {
-			return nil, "", fmt.Errorf("мост: %v", err)
+			return nil, fmt.Errorf("мост: %v", err)
 		}
 		if server == targetServer {
-			return nil, "", errors.New("мост не может совпадать с целевым сервером")
+			return nil, errors.New("мост не может совпадать с целевым сервером")
 		}
-		return outbound, server, nil
+		return []connAttempt{{outbound: outbound, server: server}}, nil
 	}
 	if !autoBridge {
-		return nil, "", nil
+		return []connAttempt{{}}, nil
 	}
-	if probeTCP(targetServer, 1200*time.Millisecond) {
-		return nil, "", nil
+
+	var attempts []connAttempt
+	directReachable := probeTCP(targetServer, 1200*time.Millisecond)
+	if directReachable {
+		attempts = append(attempts, connAttempt{})
 	}
+	seen := map[string]bool{}
 	for _, raw := range candidates {
 		if len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
 		outbound, server, err := prepareBridgeOutbound(raw)
-		if err != nil || server == targetServer {
+		if err != nil || server == targetServer || seen[server] {
 			continue
 		}
+		seen[server] = true
 		if probeTCP(server, 1200*time.Millisecond) {
-			return outbound, server, nil
+			attempts = append(attempts, connAttempt{outbound: outbound, server: server})
 		}
 	}
-	return nil, "", nil
+	if len(attempts) == 0 {
+		attempts = append(attempts, connAttempt{})
+	}
+	return attempts, nil
+}
+
+func establishSession(raw, bridgeRaw json.RawMessage, bridges []json.RawMessage, autoBridge bool) (*Session, error) {
+	cfg, err := decodeConfig(raw)
+	if err != nil {
+		return nil, err
+	}
+	_, _, _, _, targetServer, err := prepareOutbound(cfg)
+	if err != nil {
+		return nil, err
+	}
+	attempts, err := buildAttempts(targetServer, bridgeRaw, bridges, autoBridge)
+	if err != nil {
+		return nil, err
+	}
+
+	var failures []string
+	for _, attempt := range attempts {
+		session, startErr := startSession(raw, attempt.outbound, attempt.server)
+		if startErr != nil {
+			if len(attempts) == 1 {
+				return nil, startErr
+			}
+			failures = append(failures, attempt.label()+": "+startErr.Error())
+			continue
+		}
+		exitIP, verifyErr := verifyTunnel(session.socksPort, session.logPath)
+		if verifyErr == nil {
+			session.exitIP = exitIP
+			session.resetTraffic()
+			return session, nil
+		}
+		detail := friendlyFailure(session, verifyErr)
+		session.close()
+		if len(attempts) == 1 {
+			if attempt.server == "" {
+				return nil, errors.New("не удалось подключиться: " + detail)
+			}
+			return nil, errors.New("не удалось подключиться " + attempt.label() + ": " + detail)
+		}
+		failures = append(failures, attempt.label()+": "+detail)
+	}
+	if len(failures) > 2 {
+		failures = failures[len(failures)-2:]
+	}
+	return nil, errors.New("не удалось установить соединение. " + strings.Join(failures, "; "))
 }
 
 func attachBridge(cfg map[string]any, targetTag string, bridgeOutbound map[string]any) error {
@@ -524,7 +614,7 @@ func waitForPort(port int, timeout time.Duration) bool {
 	return false
 }
 
-func startSession(raw []byte, bridgeRaw []byte, bridgeCandidates []json.RawMessage, autoBridge bool) (*Session, error) {
+func startSession(raw []byte, bridgeOutbound map[string]any, bridgeServer string) (*Session, error) {
 	cfg, err := decodeConfig(raw)
 	if err != nil {
 		return nil, err
@@ -538,10 +628,6 @@ func startSession(raw []byte, bridgeRaw []byte, bridgeCandidates []json.RawMessa
 	if err != nil {
 		return nil, err
 	}
-	bridgeOutbound, bridgeServer, err := chooseBridge(server, bridgeRaw, bridgeCandidates, autoBridge)
-	if err != nil {
-		return nil, err
-	}
 	if bridgeOutbound != nil {
 		if err := attachBridge(cfg, tag, bridgeOutbound); err != nil {
 			return nil, err
@@ -549,14 +635,29 @@ func startSession(raw []byte, bridgeRaw []byte, bridgeCandidates []json.RawMessa
 	} else {
 		bridgeServer = ""
 	}
+	logFile, err := os.CreateTemp("", "vshvpn-xray-*.log")
+	if err != nil {
+		return nil, errors.New("не удалось создать журнал Xray")
+	}
+	logPath := logFile.Name()
+	_ = logFile.Close()
+	logCfg, ok := cfg["log"].(map[string]any)
+	if !ok {
+		logCfg = map[string]any{}
+		cfg["log"] = logCfg
+	}
+	logCfg["loglevel"] = "info"
+	logCfg["error"] = logPath
 	injectStats(cfg)
 
 	payload, err := json.Marshal(cfg)
 	if err != nil {
+		_ = os.Remove(logPath)
 		return nil, errors.New("не удалось собрать конфиг: " + err.Error())
 	}
 	instance, err := core.StartInstance("json", payload)
 	if err != nil {
+		_ = os.Remove(logPath)
 		return nil, errors.New("ошибка запуска Xray: " + err.Error())
 	}
 
@@ -569,6 +670,7 @@ func startSession(raw []byte, bridgeRaw []byte, bridgeCandidates []json.RawMessa
 	}
 	if !waitForPort(checkPort, 3*time.Second) {
 		_ = instance.Close()
+		_ = os.Remove(logPath)
 		return nil, errors.New("локальный прокси не запустился")
 	}
 
@@ -588,6 +690,7 @@ func startSession(raw []byte, bridgeRaw []byte, bridgeCandidates []json.RawMessa
 		mixedPort:    mixedPort,
 		server:       server,
 		bridgeServer: bridgeServer,
+		logPath:      logPath,
 		protocol:     protocol,
 		network:      network,
 		security:     security,
