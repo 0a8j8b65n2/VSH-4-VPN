@@ -22,6 +22,8 @@ add_executable(VSHVPN
     ConfigStore.cpp
     CountryData.h
     CountryData.cpp
+    VlessLink.h
+    VlessLink.cpp
     ConfigDialog.h
     ConfigDialog.cpp
     ConfigEditDialog.h

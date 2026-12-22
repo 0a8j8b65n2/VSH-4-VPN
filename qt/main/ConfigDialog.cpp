@@ -3,7 +3,10 @@
 #include "ConfigEditDialog.h"
 #include "ConfigStore.h"
 #include "CountryData.h"
+#include "VlessLink.h"
 
+#include <QApplication>
+#include <QClipboard>
 #include <QFile>
 #include <QFileDialog>
 #include <QHBoxLayout>
@@ -33,15 +36,15 @@ ConfigDialog::ConfigDialog(ConfigStore *store, QWidget *parent)
     auto *title = new QLabel(QStringLiteral("КОНФИГУРАЦИИ"));
     title->setObjectName(QStringLiteral("sectionTitle"));
     auto *addFileButton = new QPushButton(QStringLiteral("Добавить файл"));
-    auto *pasteButton = new QPushButton(QStringLiteral("Вставить JSON"));
+    auto *pasteButton = new QPushButton(QStringLiteral("Вставить JSON / vless"));
     header->addWidget(title);
     header->addStretch();
     header->addWidget(addFileButton);
     header->addWidget(pasteButton);
 
     auto *hint = new QLabel(QStringLiteral(
-        "Клиентские JSON-конфиги Xray: VLESS, VMess, Trojan, Shadowsocks. "
-        "Можно перетащить файлы прямо в окно."));
+        "JSON-конфиги Xray или ссылки vless://. Можно вставить несколько ключей сразу, "
+        "загрузить файл или перетащить его в окно."));
     hint->setObjectName(QStringLiteral("dialogHint"));
     hint->setWordWrap(true);
 
@@ -98,6 +101,14 @@ void ConfigDialog::reloadList(const QString &selectId)
         const QString proto = entry.protocolLine();
         if (!proto.isEmpty())
             subtitle += (subtitle.isEmpty() ? QString() : QStringLiteral(" · ")) + proto;
+        if (entry.bridgeId == QStringLiteral("direct")) {
+            subtitle += QStringLiteral(" · напрямую");
+        } else if (!entry.bridgeId.isEmpty()) {
+            if (const ConfigEntry *bridge = m_store->entryById(entry.bridgeId))
+                subtitle += QStringLiteral(" · мост: ") + bridge->name;
+        } else if (m_store->count() > 1) {
+            subtitle += QStringLiteral(" · мост: авто");
+        }
         if (subtitle.isEmpty())
             subtitle = QStringLiteral("Нет данных о сервере");
         auto *item = new QListWidgetItem;
@@ -133,12 +144,36 @@ QString ConfigDialog::selectedId() const
     return m_list->currentItem()->data(Qt::UserRole).toString();
 }
 
+void ConfigDialog::importLinks(const QStringList &links)
+{
+    QString lastId;
+    QStringList errors;
+    for (const QString &link : links) {
+        QJsonObject raw;
+        QString error;
+        if (!VlessLink::parse(link, &raw, &error)) {
+            errors << error;
+            continue;
+        }
+        const QString id = m_store->addConfig(raw, QString(), QString(), QString(), &error);
+        if (id.isEmpty()) {
+            errors << error;
+            continue;
+        }
+        lastId = id;
+    }
+    if (!lastId.isEmpty())
+        reloadList(lastId);
+    if (!errors.isEmpty())
+        QMessageBox::warning(this, QStringLiteral("Ошибка"), errors.join(QStringLiteral("\n")));
+}
+
 void ConfigDialog::addFromFile()
 {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
     const QStringList files = QFileDialog::getOpenFileNames(
-        this, QStringLiteral("Выберите JSON-конфиги"), dir,
-        QStringLiteral("JSON конфиги (*.json);;Все файлы (*)"));
+        this, QStringLiteral("Выберите конфиги или файлы с ключами"), dir,
+        QStringLiteral("Конфиги и ключи (*.json *.txt);;JSON конфиги (*.json);;Текстовые ключи (*.txt);;Все файлы (*)"));
     QString lastId;
     for (const QString &path : files) {
         QFile file(path);
@@ -147,30 +182,50 @@ void ConfigDialog::addFromFile()
                                  QStringLiteral("Не удалось открыть файл: ") + path);
             continue;
         }
+        const QByteArray data = file.readAll();
         QJsonParseError parseError;
-        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
-        if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
+        const QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
+        if (parseError.error == QJsonParseError::NoError && doc.isObject()) {
+            const QJsonObject raw = doc.object();
+            QString error;
+            if (!ConfigStore::validateConfig(raw, &error)) {
+                QMessageBox::warning(this, QStringLiteral("Ошибка"),
+                                     path + QStringLiteral("\n") + error);
+                continue;
+            }
+            ConfigEditDialog dlg(raw, QString(), QString(), false, QString(),
+                                 &m_store->entries(), QString(), this);
+            if (dlg.exec() != QDialog::Accepted)
+                continue;
+            const QString id = m_store->addConfig(dlg.rawConfig(), dlg.configName(),
+                                                  dlg.countryCode(), dlg.bridgeId(), &error);
+            if (id.isEmpty()) {
+                QMessageBox::warning(this, QStringLiteral("Ошибка"), error);
+                continue;
+            }
+            lastId = id;
+            continue;
+        }
+        const QStringList links = VlessLink::extractLinks(QString::fromUtf8(data));
+        if (links.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("Ошибка"),
-                                 QStringLiteral("Некорректный JSON в файле: ") + path);
+                                 QStringLiteral("В файле нет JSON-конфига или ссылок vless://: ") + path);
             continue;
         }
-        const QJsonObject raw = doc.object();
-        QString error;
-        if (!ConfigStore::validateConfig(raw, &error)) {
-            QMessageBox::warning(this, QStringLiteral("Ошибка"),
-                                 path + QStringLiteral("\n") + error);
-            continue;
+        for (const QString &link : links) {
+            QJsonObject raw;
+            QString error;
+            if (!VlessLink::parse(link, &raw, &error)) {
+                QMessageBox::warning(this, QStringLiteral("Ошибка"), path + QStringLiteral("\n") + error);
+                continue;
+            }
+            const QString id = m_store->addConfig(raw, QString(), QString(), QString(), &error);
+            if (id.isEmpty()) {
+                QMessageBox::warning(this, QStringLiteral("Ошибка"), error);
+                continue;
+            }
+            lastId = id;
         }
-        ConfigEditDialog dlg(raw, QString(), QString(), false, this);
-        if (dlg.exec() != QDialog::Accepted)
-            continue;
-        const QString id = m_store->addConfig(dlg.rawConfig(), dlg.configName(),
-                                              dlg.countryCode(), &error);
-        if (id.isEmpty()) {
-            QMessageBox::warning(this, QStringLiteral("Ошибка"), error);
-            continue;
-        }
-        lastId = id;
     }
     if (!lastId.isEmpty())
         reloadList(lastId);
@@ -178,12 +233,24 @@ void ConfigDialog::addFromFile()
 
 void ConfigDialog::addFromPaste()
 {
-    ConfigEditDialog dlg(QJsonObject(), QString(), QString(), false, this);
+    const QString clip = QApplication::clipboard()->text().trimmed();
+    const QStringList links = VlessLink::extractLinks(clip);
+    if (!links.isEmpty()) {
+        importLinks(links);
+        return;
+    }
+    QJsonObject initial;
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(clip.toUtf8(), &parseError);
+    if (parseError.error == QJsonParseError::NoError && doc.isObject())
+        initial = doc.object();
+    ConfigEditDialog dlg(initial, QString(), QString(), false, QString(),
+                         &m_store->entries(), QString(), this);
     if (dlg.exec() != QDialog::Accepted)
         return;
     QString error;
     const QString id = m_store->addConfig(dlg.rawConfig(), dlg.configName(),
-                                          dlg.countryCode(), &error);
+                                          dlg.countryCode(), dlg.bridgeId(), &error);
     if (id.isEmpty()) {
         QMessageBox::warning(this, QStringLiteral("Ошибка"), error);
         return;
@@ -197,11 +264,13 @@ void ConfigDialog::editSelected()
     const ConfigEntry *entry = m_store->entryById(id);
     if (!entry)
         return;
-    ConfigEditDialog dlg(entry->raw, entry->name, entry->country, true, this);
+    ConfigEditDialog dlg(entry->raw, entry->name, entry->country, true, entry->bridgeId,
+                         &m_store->entries(), id, this);
     if (dlg.exec() != QDialog::Accepted)
         return;
     QString error;
-    if (!m_store->updateConfig(id, dlg.rawConfig(), dlg.configName(), dlg.countryCode(), &error)) {
+    if (!m_store->updateConfig(id, dlg.rawConfig(), dlg.configName(), dlg.countryCode(),
+                               dlg.bridgeId(), &error)) {
         QMessageBox::warning(this, QStringLiteral("Ошибка"), error);
         return;
     }

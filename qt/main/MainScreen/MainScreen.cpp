@@ -8,6 +8,7 @@
 #include "CountryData.h"
 #include "SettingsDialog.h"
 #include "Theme.h"
+#include "VlessLink.h"
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -15,6 +16,7 @@
 #include <QFileInfo>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QLabel>
@@ -261,6 +263,7 @@ void MainScreen::resetDisconnected(const QString &hint)
     connected = false;
     connecting = false;
     m_connectedConfigId.clear();
+    m_connectedBridgeId.clear();
     m_connectedRaw = QJsonObject();
     m_proxyInfo.clear();
     trafficInFlight = false;
@@ -334,6 +337,9 @@ void MainScreen::setConnectedUi(const QJsonObject &result)
         m_proxyInfo = parts.isEmpty() ? QStringLiteral("Соединение установлено")
                                       : QStringLiteral("Прокси: ") + parts.join(QStringLiteral(" · "));
     }
+    const QString bridgeServer = result.value(QStringLiteral("bridge_server")).toString();
+    if (!bridgeServer.isEmpty())
+        m_proxyInfo += QStringLiteral(" · мост ") + bridgeServer;
 
     statusLabel->setText(QStringLiteral("Подключено"));
     setStatusHint(m_proxyInfo);
@@ -357,9 +363,28 @@ void MainScreen::startConnect(const ConfigEntry &entry)
     setConnectingUi();
     if (systemVpn)
         setStatusHint(QStringLiteral("Запуск системного VPN… подтвердите права администратора"));
+    QJsonObject bridge;
+    QJsonArray bridges;
+    bool autoBridge = true;
+    if (!entry.bridgeId.isEmpty()) {
+        if (entry.bridgeId == QStringLiteral("direct")) {
+            autoBridge = false;
+        } else if (const ConfigEntry *bridgeEntry = m_store->entryById(entry.bridgeId)) {
+            bridge = bridgeEntry->raw;
+            autoBridge = false;
+        }
+    }
+    if (autoBridge) {
+        for (const ConfigEntry &other : m_store->entries()) {
+            if (other.id != entry.id)
+                bridges.append(other.raw);
+        }
+    }
     m_connectedConfigId = entry.id;
+    m_connectedBridgeId = entry.bridgeId;
     m_connectedRaw = entry.raw;
-    m_core->connectConfig(entry.raw, systemVpn, [this](bool ok, const QJsonObject &result, const QString &error) {
+    m_core->connectConfig(entry.raw, systemVpn, bridge, bridges, autoBridge,
+                          [this](bool ok, const QJsonObject &result, const QString &error) {
         if (!ok) {
             resetDisconnected(QStringLiteral("Ошибка подключения"));
             refreshServerCard();
@@ -403,6 +428,7 @@ void MainScreen::openConfigDialog()
     const bool hasActive = m_store->activeEntry(&active);
     if (connected || connecting) {
         const bool changed = !hasActive || active.id != m_connectedConfigId
+                             || active.bridgeId != m_connectedBridgeId
                              || active.raw != m_connectedRaw;
         if (changed) {
             m_core->disconnect([](bool, const QJsonObject &, const QString &) {});
@@ -505,61 +531,100 @@ QString MainScreen::formatBytes(qint64 bytes)
 
 void MainScreen::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (!event->mimeData()->hasUrls())
-        return;
-    for (const QUrl &url : event->mimeData()->urls()) {
-        if (url.isLocalFile() && url.toLocalFile().endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
-            event->acceptProposedAction();
-            return;
+    if (event->mimeData()->hasUrls()) {
+        for (const QUrl &url : event->mimeData()->urls()) {
+            if (url.isLocalFile()) {
+                const QString path = url.toLocalFile();
+                if (path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)
+                    || path.endsWith(QStringLiteral(".txt"), Qt::CaseInsensitive)) {
+                    event->acceptProposedAction();
+                    return;
+                }
+            }
         }
+    }
+    if (event->mimeData()->hasText()
+        && event->mimeData()->text().contains(QStringLiteral("vless://"), Qt::CaseInsensitive)) {
+        event->acceptProposedAction();
     }
 }
 
 void MainScreen::dropEvent(QDropEvent *event)
 {
-    if (!event->mimeData()->hasUrls())
-        return;
-    QString firstError;
     int added = 0;
-    for (const QUrl &url : event->mimeData()->urls()) {
-        if (!url.isLocalFile())
-            continue;
-        const QString path = url.toLocalFile();
-        if (!path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive))
-            continue;
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly)) {
-            if (firstError.isEmpty())
-                firstError = QStringLiteral("Не удалось открыть файл: ") + path;
-            continue;
+    QString firstError;
+    auto addLinkText = [&](const QString &text) {
+        const QStringList links = VlessLink::extractLinks(text);
+        for (const QString &link : links) {
+            QJsonObject raw;
+            QString error;
+            if (!VlessLink::parse(link, &raw, &error)) {
+                if (firstError.isEmpty())
+                    firstError = error;
+                continue;
+            }
+            const QString id = m_store->addConfig(raw, QString(), QString(), QString(), &error);
+            if (id.isEmpty()) {
+                if (firstError.isEmpty())
+                    firstError = error;
+                continue;
+            }
+            ++added;
         }
-        QJsonParseError parseError;
-        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
-        if (parseError.error != QJsonParseError::NoError || !doc.isObject()) {
-            if (firstError.isEmpty())
-                firstError = QStringLiteral("Некорректный JSON в файле: ") + path;
-            continue;
+    };
+
+    if (event->mimeData()->hasUrls()) {
+        for (const QUrl &url : event->mimeData()->urls()) {
+            if (!url.isLocalFile())
+                continue;
+            const QString path = url.toLocalFile();
+            if (!path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)
+                && !path.endsWith(QStringLiteral(".txt"), Qt::CaseInsensitive))
+                continue;
+            QFile file(path);
+            if (!file.open(QIODevice::ReadOnly)) {
+                if (firstError.isEmpty())
+                    firstError = QStringLiteral("Не удалось открыть файл: ") + path;
+                continue;
+            }
+            const QByteArray data = file.readAll();
+            QJsonParseError parseError;
+            const QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
+            if (parseError.error == QJsonParseError::NoError && doc.isObject()) {
+                const QJsonObject raw = doc.object();
+                QString error;
+                if (!ConfigStore::validateConfig(raw, &error)) {
+                    if (firstError.isEmpty())
+                        firstError = error;
+                    continue;
+                }
+                ConfigEntry temp;
+                temp.raw = raw;
+                ConfigStore::enrich(temp);
+                QString name = ConfigStore::deriveName(temp);
+                const QString country = CountryData::detectCountry(
+                    raw.value(QStringLiteral("remarks")).toString());
+                const QString id = m_store->addConfig(raw, name, country, QString(), &error);
+                if (id.isEmpty()) {
+                    if (firstError.isEmpty())
+                        firstError = error;
+                    continue;
+                }
+                ++added;
+                continue;
+            }
+            const QStringList links = VlessLink::extractLinks(QString::fromUtf8(data));
+            if (links.isEmpty()) {
+                if (firstError.isEmpty())
+                    firstError = QStringLiteral("В файле нет JSON-конфига или ссылок vless://: ") + path;
+                continue;
+            }
+            addLinkText(QString::fromUtf8(data));
         }
-        const QJsonObject raw = doc.object();
-        QString error;
-        if (!ConfigStore::validateConfig(raw, &error)) {
-            if (firstError.isEmpty())
-                firstError = error;
-            continue;
-        }
-        ConfigEntry temp;
-        temp.raw = raw;
-        ConfigStore::enrich(temp);
-        QString name = ConfigStore::deriveName(temp);
-        const QString country = CountryData::detectCountry(name);
-        const QString id = m_store->addConfig(raw, name, country, &error);
-        if (id.isEmpty()) {
-            if (firstError.isEmpty())
-                firstError = error;
-            continue;
-        }
-        ++added;
+    } else if (event->mimeData()->hasText()) {
+        addLinkText(event->mimeData()->text());
     }
+
     if (added > 0) {
         refreshServerCard();
         event->acceptProposedAction();

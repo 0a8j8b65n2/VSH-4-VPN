@@ -52,8 +52,11 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 		}, nil
 	case "connect":
 		var p struct {
-			Config json.RawMessage `json:"config"`
-			System bool            `json:"system"`
+			Config     json.RawMessage   `json:"config"`
+			Bridge     json.RawMessage   `json:"bridge"`
+			Bridges    []json.RawMessage `json:"bridges"`
+			AutoBridge bool              `json:"auto_bridge"`
+			System     bool              `json:"system"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, errors.New("некорректные параметры подключения")
@@ -61,7 +64,7 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 		if len(p.Config) == 0 {
 			return nil, errors.New("не передан конфиг")
 		}
-		return a.connect(p.Config, p.System)
+		return a.connect(p.Config, p.Bridge, p.Bridges, p.AutoBridge, p.System)
 	case "disconnect":
 		a.disconnect()
 		return map[string]any{"status": "disconnected"}, nil
@@ -80,9 +83,9 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 	}
 }
 
-func (a *API) connect(raw json.RawMessage, system bool) (any, error) {
+func (a *API) connect(raw, bridge json.RawMessage, bridges []json.RawMessage, autoBridge, system bool) (any, error) {
 	a.disconnect()
-	session, err := startSession(raw)
+	session, err := startSession(raw, bridge, bridges, autoBridge)
 	if err != nil {
 		return nil, err
 	}
@@ -91,6 +94,23 @@ func (a *API) connect(raw json.RawMessage, system bool) (any, error) {
 		if err != nil {
 			session.close()
 			return nil, fmt.Errorf("системный VPN: %v", err)
+		}
+		if session.bridgeServer != "" {
+			bridgeIPs, err := serverIPv4s(session.bridgeServer)
+			if err != nil {
+				session.close()
+				return nil, fmt.Errorf("системный VPN: мост: %v", err)
+			}
+			seen := map[string]bool{}
+			for _, ip := range ips {
+				seen[ip] = true
+			}
+			for _, ip := range bridgeIPs {
+				if !seen[ip] {
+					seen[ip] = true
+					ips = append(ips, ip)
+				}
+			}
 		}
 		if err := a.helper.up(session.socksPort, ips, netTunName); err != nil {
 			session.close()

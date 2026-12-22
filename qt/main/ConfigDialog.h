@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QStringList>
 
 class ConfigStore;
 class QListWidget;
@@ -18,6 +19,7 @@ private:
     void updateButtons();
     void addFromFile();
     void addFromPaste();
+    void importLinks(const QStringList &links);
     void editSelected();
     void deleteSelected();
     void selectActive();

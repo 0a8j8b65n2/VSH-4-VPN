@@ -299,11 +299,17 @@ void CoreClient::handleFinished(int exitCode)
     emit crashed(message);
 }
 
-void CoreClient::connectConfig(const QJsonObject &config, bool systemVpn, Callback callback)
+void CoreClient::connectConfig(const QJsonObject &config, bool systemVpn, const QJsonObject &bridge,
+                               const QJsonArray &bridges, bool autoBridge, Callback callback)
 {
     QJsonObject params;
     params.insert(QStringLiteral("config"), config);
     params.insert(QStringLiteral("system"), systemVpn);
+    params.insert(QStringLiteral("auto_bridge"), autoBridge);
+    if (!bridge.isEmpty())
+        params.insert(QStringLiteral("bridge"), bridge);
+    if (!bridges.isEmpty())
+        params.insert(QStringLiteral("bridges"), bridges);
     sendRequest(QStringLiteral("connect"), params, callback, 130000);
 }
 

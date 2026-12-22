@@ -13,6 +13,7 @@ struct ConfigEntry {
     QString protocol;
     QString network;
     QString security;
+    QString bridgeId;
     QJsonObject raw;
 
     QString protocolLine() const;
@@ -38,9 +39,10 @@ public:
     static QString deriveName(const ConfigEntry &entry);
 
     QString addConfig(const QJsonObject &raw, const QString &name, const QString &country,
-                      QString *error = nullptr);
+                      const QString &bridgeId = QString(), QString *error = nullptr);
     bool updateConfig(const QString &id, const QJsonObject &raw, const QString &name,
-                      const QString &country, QString *error = nullptr);
+                      const QString &country, const QString &bridgeId = QString(),
+                      QString *error = nullptr);
     bool removeConfig(const QString &id);
     bool setActive(const QString &id);
 

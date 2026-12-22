@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
 #include <QObject>
@@ -26,7 +27,8 @@ public:
     bool isReady() const;
     QString coreInfo() const;
 
-    void connectConfig(const QJsonObject &config, bool systemVpn, Callback callback);
+    void connectConfig(const QJsonObject &config, bool systemVpn, const QJsonObject &bridge,
+                       const QJsonArray &bridges, bool autoBridge, Callback callback);
     void disconnect(Callback callback = nullptr);
     void requestTraffic(Callback callback);
     void requestStatus(Callback callback);

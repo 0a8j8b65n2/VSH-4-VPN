@@ -58,6 +58,7 @@ private:
     QString m_theme;
     QString m_proxyInfo;
     QString m_connectedConfigId;
+    QString m_connectedBridgeId;
     QJsonObject m_connectedRaw;
     bool connected = false;
     bool connecting = false;

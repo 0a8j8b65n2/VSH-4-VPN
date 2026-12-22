@@ -159,6 +159,7 @@ void ConfigStore::load()
         entry.id = obj.value(QStringLiteral("id")).toString();
         entry.name = CountryData::stripFlagEmoji(obj.value(QStringLiteral("name")).toString());
         entry.country = obj.value(QStringLiteral("country")).toString().toUpper();
+        entry.bridgeId = obj.value(QStringLiteral("bridgeId")).toString();
         entry.raw = obj.value(QStringLiteral("raw")).toObject();
         if (entry.id.isEmpty() || !validateConfig(entry.raw))
             continue;
@@ -166,8 +167,16 @@ void ConfigStore::load()
         if (entry.name.isEmpty())
             entry.name = deriveName(entry);
         if (entry.country.isEmpty())
+            entry.country = CountryData::detectCountry(entry.raw.value(QStringLiteral("remarks")).toString());
+        if (entry.country.isEmpty())
             entry.country = CountryData::detectCountry(entry.name);
         m_entries.push_back(entry);
+    }
+
+    for (ConfigEntry &entry : m_entries) {
+        if (!entry.bridgeId.isEmpty() && entry.bridgeId != QStringLiteral("direct")
+            && indexOf(entry.bridgeId) < 0)
+            entry.bridgeId.clear();
     }
 
     if (indexOf(m_activeId) < 0)
@@ -186,6 +195,7 @@ bool ConfigStore::save() const
         obj.insert(QStringLiteral("id"), entry.id);
         obj.insert(QStringLiteral("name"), entry.name);
         obj.insert(QStringLiteral("country"), entry.country);
+        obj.insert(QStringLiteral("bridgeId"), entry.bridgeId);
         obj.insert(QStringLiteral("raw"), entry.raw);
         arr.append(obj);
     }
@@ -232,7 +242,7 @@ const ConfigEntry *ConfigStore::entryById(const QString &id) const
 }
 
 QString ConfigStore::addConfig(const QJsonObject &raw, const QString &name, const QString &country,
-                               QString *error)
+                               const QString &bridgeId, QString *error)
 {
     if (!validateConfig(raw, error))
         return {};
@@ -242,9 +252,14 @@ QString ConfigStore::addConfig(const QJsonObject &raw, const QString &name, cons
     entry.raw = raw;
     entry.name = CountryData::stripFlagEmoji(name.trimmed());
     entry.country = country.trimmed().toUpper();
+    entry.bridgeId = bridgeId.trimmed();
+    if (entry.bridgeId != QStringLiteral("direct") && entry.bridgeId == entry.id)
+        entry.bridgeId.clear();
     enrich(entry);
     if (entry.name.isEmpty())
         entry.name = deriveName(entry);
+    if (entry.country.isEmpty())
+        entry.country = CountryData::detectCountry(raw.value(QStringLiteral("remarks")).toString());
     if (entry.country.isEmpty())
         entry.country = CountryData::detectCountry(entry.name);
 
@@ -260,7 +275,7 @@ QString ConfigStore::addConfig(const QJsonObject &raw, const QString &name, cons
 }
 
 bool ConfigStore::updateConfig(const QString &id, const QJsonObject &raw, const QString &name,
-                               const QString &country, QString *error)
+                               const QString &country, const QString &bridgeId, QString *error)
 {
     const int idx = indexOf(id);
     if (idx < 0) {
@@ -275,9 +290,14 @@ bool ConfigStore::updateConfig(const QString &id, const QJsonObject &raw, const 
     entry.raw = raw;
     entry.name = CountryData::stripFlagEmoji(name.trimmed());
     entry.country = country.trimmed().toUpper();
+    entry.bridgeId = bridgeId.trimmed();
+    if (entry.bridgeId == id || (entry.bridgeId != QStringLiteral("direct") && indexOf(entry.bridgeId) < 0))
+        entry.bridgeId.clear();
     enrich(entry);
     if (entry.name.isEmpty())
         entry.name = deriveName(entry);
+    if (entry.country.isEmpty())
+        entry.country = CountryData::detectCountry(raw.value(QStringLiteral("remarks")).toString());
     if (entry.country.isEmpty())
         entry.country = CountryData::detectCountry(entry.name);
     save();
@@ -291,6 +311,10 @@ bool ConfigStore::removeConfig(const QString &id)
     if (idx < 0)
         return false;
     m_entries.removeAt(idx);
+    for (ConfigEntry &entry : m_entries) {
+        if (entry.bridgeId == id)
+            entry.bridgeId.clear();
+    }
     if (m_activeId == id) {
         m_activeId = m_entries.isEmpty() ? QString() : m_entries.first().id;
         emit activeChanged();

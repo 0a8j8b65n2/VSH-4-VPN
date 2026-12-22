@@ -17,18 +17,19 @@ import (
 )
 
 type Session struct {
-	mu          sync.Mutex
-	instance    *core.Instance
-	stats       stats.Manager
-	outboundTag string
-	socksPort   int
-	httpPort    int
-	mixedPort   int
-	server      string
-	protocol    string
-	network     string
-	security    string
-	system      bool
+	mu           sync.Mutex
+	instance     *core.Instance
+	stats        stats.Manager
+	outboundTag  string
+	socksPort    int
+	httpPort     int
+	mixedPort    int
+	server       string
+	bridgeServer string
+	protocol     string
+	network      string
+	security     string
+	system       bool
 }
 
 func (s *Session) close() {
@@ -44,16 +45,17 @@ func (s *Session) close() {
 
 func (s *Session) info() map[string]any {
 	return map[string]any{
-		"socks_port":   s.socksPort,
-		"http_port":    s.httpPort,
-		"mixed_port":   s.mixedPort,
-		"outbound_tag": s.outboundTag,
-		"server":       s.server,
-		"protocol":     s.protocol,
-		"network":      s.network,
-		"security":     s.security,
-		"system":       s.system,
-		"tun":          netTunName,
+		"socks_port":    s.socksPort,
+		"http_port":     s.httpPort,
+		"mixed_port":    s.mixedPort,
+		"outbound_tag":  s.outboundTag,
+		"server":        s.server,
+		"bridge_server": s.bridgeServer,
+		"protocol":      s.protocol,
+		"network":       s.network,
+		"security":      s.security,
+		"system":        s.system,
+		"tun":           netTunName,
 	}
 }
 
@@ -386,6 +388,106 @@ func prepareOutbound(cfg map[string]any) (tag, protocol, network, security, serv
 	return tag, protocol, network, security, server, nil
 }
 
+const bridgeOutboundTag = "vsh_bridge"
+
+func findOutboundByTag(cfg map[string]any, tag string) map[string]any {
+	outbounds, _ := cfg["outbounds"].([]any)
+	for _, item := range outbounds {
+		outbound, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if stringField(outbound, "tag") == tag {
+			return outbound
+		}
+	}
+	return nil
+}
+
+func prepareBridgeOutbound(raw []byte) (map[string]any, string, error) {
+	cfg, err := decodeConfig(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	tag, _, _, _, server, err := prepareOutbound(cfg)
+	if err != nil {
+		return nil, "", err
+	}
+	outbound := findOutboundByTag(cfg, tag)
+	if outbound == nil {
+		return nil, "", errors.New("в конфиге моста не найден проксирующий outbound")
+	}
+	outbound["tag"] = bridgeOutboundTag
+	if stream, ok := outbound["streamSettings"].(map[string]any); ok {
+		if sockopt, ok := stream["sockopt"].(map[string]any); ok {
+			delete(sockopt, "dialerProxy")
+		}
+	}
+	return outbound, server, nil
+}
+
+func probeTCP(address string, timeout time.Duration) bool {
+	conn, err := net.DialTimeout("tcp", address, timeout)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func chooseBridge(targetServer string, bridgeRaw []byte, candidates []json.RawMessage, autoBridge bool) (map[string]any, string, error) {
+	if len(bytes.TrimSpace(bridgeRaw)) > 0 {
+		outbound, server, err := prepareBridgeOutbound(bridgeRaw)
+		if err != nil {
+			return nil, "", fmt.Errorf("мост: %v", err)
+		}
+		if server == targetServer {
+			return nil, "", errors.New("мост не может совпадать с целевым сервером")
+		}
+		return outbound, server, nil
+	}
+	if !autoBridge {
+		return nil, "", nil
+	}
+	if probeTCP(targetServer, 1200*time.Millisecond) {
+		return nil, "", nil
+	}
+	for _, raw := range candidates {
+		if len(bytes.TrimSpace(raw)) == 0 {
+			continue
+		}
+		outbound, server, err := prepareBridgeOutbound(raw)
+		if err != nil || server == targetServer {
+			continue
+		}
+		if probeTCP(server, 1200*time.Millisecond) {
+			return outbound, server, nil
+		}
+	}
+	return nil, "", nil
+}
+
+func attachBridge(cfg map[string]any, targetTag string, bridgeOutbound map[string]any) error {
+	target := findOutboundByTag(cfg, targetTag)
+	if target == nil {
+		return errors.New("в конфиге не найден целевой outbound")
+	}
+	stream, ok := target["streamSettings"].(map[string]any)
+	if !ok {
+		stream = map[string]any{}
+		target["streamSettings"] = stream
+	}
+	sockopt, ok := stream["sockopt"].(map[string]any)
+	if !ok {
+		sockopt = map[string]any{}
+		stream["sockopt"] = sockopt
+	}
+	sockopt["dialerProxy"] = bridgeOutboundTag
+	outbounds, _ := cfg["outbounds"].([]any)
+	cfg["outbounds"] = append(outbounds, bridgeOutbound)
+	return nil
+}
+
 func injectStats(cfg map[string]any) {
 	statsCfg, ok := cfg["stats"].(map[string]any)
 	if !ok {
@@ -422,8 +524,8 @@ func waitForPort(port int, timeout time.Duration) bool {
 	return false
 }
 
-func startSession(raw []byte) (*Session, error) {
-	cfg, err := decodeObject(raw)
+func startSession(raw []byte, bridgeRaw []byte, bridgeCandidates []json.RawMessage, autoBridge bool) (*Session, error) {
+	cfg, err := decodeConfig(raw)
 	if err != nil {
 		return nil, err
 	}
@@ -435,6 +537,17 @@ func startSession(raw []byte) (*Session, error) {
 	tag, protocol, network, security, server, err := prepareOutbound(cfg)
 	if err != nil {
 		return nil, err
+	}
+	bridgeOutbound, bridgeServer, err := chooseBridge(server, bridgeRaw, bridgeCandidates, autoBridge)
+	if err != nil {
+		return nil, err
+	}
+	if bridgeOutbound != nil {
+		if err := attachBridge(cfg, tag, bridgeOutbound); err != nil {
+			return nil, err
+		}
+	} else {
+		bridgeServer = ""
 	}
 	injectStats(cfg)
 
@@ -467,15 +580,16 @@ func startSession(raw []byte) (*Session, error) {
 	}
 
 	return &Session{
-		instance:    instance,
-		stats:       manager,
-		outboundTag: tag,
-		socksPort:   socksPort,
-		httpPort:    httpPort,
-		mixedPort:   mixedPort,
-		server:      server,
-		protocol:    protocol,
-		network:     network,
-		security:    security,
+		instance:     instance,
+		stats:        manager,
+		outboundTag:  tag,
+		socksPort:    socksPort,
+		httpPort:     httpPort,
+		mixedPort:    mixedPort,
+		server:       server,
+		bridgeServer: bridgeServer,
+		protocol:     protocol,
+		network:      network,
+		security:     security,
 	}, nil
 }

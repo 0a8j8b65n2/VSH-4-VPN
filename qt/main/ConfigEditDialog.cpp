@@ -2,6 +2,7 @@
 
 #include "ConfigStore.h"
 #include "CountryData.h"
+#include "VlessLink.h"
 
 #include <QComboBox>
 #include <QCompleter>
@@ -17,13 +18,16 @@
 #include <QVBoxLayout>
 
 ConfigEditDialog::ConfigEditDialog(const QJsonObject &initialRaw, const QString &name,
-                                   const QString &country, bool editMode, QWidget *parent)
+                                   const QString &country, bool editMode,
+                                   const QString &bridgeId,
+                                   const QList<ConfigEntry> *allEntries,
+                                   const QString &selfId, QWidget *parent)
     : QDialog(parent)
 {
     CountryData::init();
     setWindowTitle(editMode ? QStringLiteral("Изменить конфигурацию")
                             : QStringLiteral("Новый конфиг"));
-    resize(560, 600);
+    resize(580, 700);
     setModal(true);
 
     auto *root = new QVBoxLayout(this);
@@ -79,11 +83,34 @@ ConfigEditDialog::ConfigEditDialog(const QJsonObject &initialRaw, const QString 
             m_countryCombo->setCurrentIndex(idx);
     }
 
-    auto *jsonLabel = new QLabel(QStringLiteral("JSON конфигурации"));
+    auto *bridgeLabel = new QLabel(QStringLiteral("Мост"));
+    bridgeLabel->setObjectName(QStringLiteral("mutedText"));
+    m_bridgeCombo = new QComboBox;
+    m_bridgeCombo->addItem(QStringLiteral("Автоматически (если сервер недоступен напрямую)"), QString());
+    m_bridgeCombo->addItem(QStringLiteral("Напрямую"), QStringLiteral("direct"));
+    if (allEntries) {
+        for (const ConfigEntry &entry : *allEntries) {
+            if (entry.id == selfId)
+                continue;
+            QString label = entry.name;
+            if (!entry.server.isEmpty())
+                label += QStringLiteral(" · ") + entry.server;
+            m_bridgeCombo->addItem(label, entry.id);
+        }
+    }
+    const int bridgeIndex = m_bridgeCombo->findData(bridgeId);
+    m_bridgeCombo->setCurrentIndex(bridgeIndex >= 0 ? bridgeIndex : 0);
+
+    auto *bridgeHint = new QLabel(QStringLiteral(
+        "Локальный Go-мост направляет трафик к этому серверу через выбранный рабочий конфиг."));
+    bridgeHint->setObjectName(QStringLiteral("dialogHint"));
+    bridgeHint->setWordWrap(true);
+
+    auto *jsonLabel = new QLabel(QStringLiteral("JSON конфигурации или ссылка vless://"));
     jsonLabel->setObjectName(QStringLiteral("mutedText"));
     m_jsonEdit = new QPlainTextEdit;
     m_jsonEdit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    m_jsonEdit->setPlaceholderText(QStringLiteral("Вставьте JSON-конфиг Xray"));
+    m_jsonEdit->setPlaceholderText(QStringLiteral("Вставьте JSON-конфиг Xray или ссылку vless://..."));
     if (!initialRaw.isEmpty())
         m_jsonEdit->setPlainText(QString::fromUtf8(QJsonDocument(initialRaw).toJson(QJsonDocument::Indented)));
 
@@ -102,6 +129,9 @@ ConfigEditDialog::ConfigEditDialog(const QJsonObject &initialRaw, const QString 
     root->addWidget(m_nameEdit);
     root->addWidget(countryLabel);
     root->addWidget(m_countryCombo);
+    root->addWidget(bridgeLabel);
+    root->addWidget(m_bridgeCombo);
+    root->addWidget(bridgeHint);
     root->addWidget(jsonLabel);
     root->addWidget(m_jsonEdit, 1);
     root->addLayout(buttons);
@@ -134,6 +164,11 @@ QString ConfigEditDialog::countryCode() const
     return {};
 }
 
+QString ConfigEditDialog::bridgeId() const
+{
+    return m_bridgeCombo ? m_bridgeCombo->currentData().toString() : QString();
+}
+
 QJsonObject ConfigEditDialog::rawConfig() const
 {
     return m_result;
@@ -141,20 +176,57 @@ QJsonObject ConfigEditDialog::rawConfig() const
 
 void ConfigEditDialog::accept()
 {
-    QJsonParseError parseError;
-    const QJsonDocument doc = QJsonDocument::fromJson(m_jsonEdit->toPlainText().toUtf8(), &parseError);
-    if (parseError.error != QJsonParseError::NoError) {
-        QMessageBox::warning(this, QStringLiteral("Ошибка"),
-                             QStringLiteral("Некорректный JSON: ") + parseError.errorString());
-        return;
-    }
-    if (!doc.isObject()) {
-        QMessageBox::warning(this, QStringLiteral("Ошибка"),
-                             QStringLiteral("Конфиг должен быть JSON-объектом"));
-        return;
-    }
-    const QJsonObject obj = doc.object();
+    const QString text = m_jsonEdit->toPlainText().trimmed();
+    QJsonObject obj;
     QString error;
+    if (text.contains(QStringLiteral("vless://"), Qt::CaseInsensitive)) {
+        const QStringList links = VlessLink::extractLinks(text);
+        if (links.isEmpty()) {
+            QMessageBox::warning(this, QStringLiteral("Ошибка"),
+                                 QStringLiteral("Не удалось распознать ссылку vless://"));
+            return;
+        }
+        if (links.size() > 1) {
+            QMessageBox::warning(this, QStringLiteral("Ошибка"),
+                                 QStringLiteral("В этой форме можно сохранить один конфиг. "
+                                                "Для нескольких ключей используйте «Вставить JSON / vless» в списке конфигураций."));
+            return;
+        }
+        if (!VlessLink::parse(links.first(), &obj, &error)) {
+            QMessageBox::warning(this, QStringLiteral("Ошибка"), error);
+            return;
+        }
+        if (m_nameEdit->text().trimmed().isEmpty()) {
+            ConfigEntry temp;
+            temp.raw = obj;
+            ConfigStore::enrich(temp);
+            m_nameEdit->setText(ConfigStore::deriveName(temp));
+        }
+        if (m_countryCombo->currentIndex() <= 0) {
+            const QString detected = CountryData::detectCountry(
+                obj.value(QStringLiteral("remarks")).toString());
+            if (!detected.isEmpty()) {
+                const int idx = m_countryCombo->findData(detected);
+                if (idx >= 0)
+                    m_countryCombo->setCurrentIndex(idx);
+            }
+        }
+        m_jsonEdit->setPlainText(QString::fromUtf8(QJsonDocument(obj).toJson(QJsonDocument::Indented)));
+    } else {
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(text.toUtf8(), &parseError);
+        if (parseError.error != QJsonParseError::NoError) {
+            QMessageBox::warning(this, QStringLiteral("Ошибка"),
+                                 QStringLiteral("Некорректный JSON: ") + parseError.errorString());
+            return;
+        }
+        if (!doc.isObject()) {
+            QMessageBox::warning(this, QStringLiteral("Ошибка"),
+                                 QStringLiteral("Конфиг должен быть JSON-объектом или ссылкой vless://"));
+            return;
+        }
+        obj = doc.object();
+    }
     if (!ConfigStore::validateConfig(obj, &error)) {
         QMessageBox::warning(this, QStringLiteral("Ошибка"), error);
         return;
