@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,44 +36,45 @@ func startTunFD(socksPort, fd int) error {
 	if err != nil {
 		return err
 	}
-	logFile, _ := os.CreateTemp("", "vshvpn-tun-*.log")
+	logPath := fmt.Sprintf("%s/vshvpn-tun-%d.log", os.TempDir(), time.Now().UnixNano())
+	logFile, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
 	cmd := exec.Command(exe, "--tun-proxy", "--fd", strconv.Itoa(fd), "--socks", strconv.Itoa(socksPort))
 	if logFile != nil {
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
-	} else {
-		cmd.Stdout = os.Stderr
-		cmd.Stderr = os.Stderr
 	}
 	if err := cmd.Start(); err != nil {
 		if logFile != nil {
 			_ = logFile.Close()
-			_ = os.Remove(logFile.Name())
+			_ = os.Remove(logPath)
 		}
 		return err
 	}
 	androidTunCmd = cmd
-	go func() {
-		_ = cmd.Wait()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case waitErr := <-done:
 		if logFile != nil {
 			_ = logFile.Close()
 		}
-	}()
-	time.Sleep(500 * time.Millisecond)
-	if cmd.ProcessState != nil && cmd.ProcessState.Exited() {
-		msg := ""
-		if logFile != nil {
-			b, _ := os.ReadFile(logFile.Name())
-			msg = string(b)
-			_ = os.Remove(logFile.Name())
-		}
-		if len(msg) > 300 {
-			msg = msg[len(msg)-300:]
+		b, _ := os.ReadFile(logPath)
+		msg := strings.TrimSpace(string(b))
+		_ = os.Remove(logPath)
+		if len(msg) > 400 {
+			msg = msg[len(msg)-400:]
 		}
 		if msg != "" {
 			return fmt.Errorf("tun proxy exited: %s", msg)
 		}
+		if waitErr != nil {
+			return fmt.Errorf("tun proxy exited: %v", waitErr)
+		}
 		return fmt.Errorf("tun proxy exited")
+	case <-time.After(700 * time.Millisecond):
+		if logFile != nil {
+			_ = logFile.Close()
+		}
 	}
 	return nil
 }

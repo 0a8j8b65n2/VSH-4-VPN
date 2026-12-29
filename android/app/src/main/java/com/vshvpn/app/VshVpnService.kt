@@ -46,10 +46,10 @@ class VshVpnService : VpnService() {
                     val cfg = intent.getStringExtra("config") ?: Config.DEFAULT_CONFIG
                     val t = Thread { startVpn(cfg) }
                     t.start()
-                    try { t.join(45000) } catch (_: Throwable) {}
+                    try { t.join(75000) } catch (_: Throwable) {}
                     if (t.isAlive) {
                         try { core?.stop() } catch (_: Throwable) {}
-                        stopVpn("Таймаут подключения")
+                        stopVpn("Таймаут подключения (75с)")
                     }
                 }
                 return START_STICKY

@@ -512,7 +512,7 @@ func buildAttempts(targetServer string, bridgeRaw json.RawMessage, candidates []
 	return attempts, nil
 }
 
-func establishSession(raw, bridgeRaw json.RawMessage, bridges []json.RawMessage, autoBridge bool) (*Session, error) {
+func establishSession(raw, bridgeRaw json.RawMessage, bridges []json.RawMessage, autoBridge bool, skipVerify bool) (*Session, error) {
 	cfg, err := decodeConfig(raw)
 	if err != nil {
 		return nil, err
@@ -535,6 +535,10 @@ func establishSession(raw, bridgeRaw json.RawMessage, bridges []json.RawMessage,
 			}
 			failures = append(failures, attempt.label()+": "+startErr.Error())
 			continue
+		}
+		if skipVerify {
+			session.resetTraffic()
+			return session, nil
 		}
 		exitIP, verifyErr := verifyTunnel(session.socksPort, session.logPath)
 		if verifyErr == nil {

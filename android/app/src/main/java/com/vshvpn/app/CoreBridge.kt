@@ -79,7 +79,7 @@ class CoreBridge(private val context: Context) {
         params.put("tun_fd", tunFd)
         params.put("auto_bridge", false)
         params.put("system", false)
-        return request("connect", params, 30000)
+        return request("connect", params, 60000)
     }
 
     @Synchronized
