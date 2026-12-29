@@ -68,7 +68,7 @@ class CoreBridge(private val context: Context) {
     }
 
     @Synchronized
-    fun connect(config: String, tunFd: Int): JSONObject {
+    fun connect(config: String, tunFdSocket: String): JSONObject {
         val params = JSONObject()
         val trimmed = config.trim()
         if (trimmed.startsWith("{")) {
@@ -76,7 +76,7 @@ class CoreBridge(private val context: Context) {
         } else {
             params.put("config", trimmed)
         }
-        params.put("tun_fd", tunFd)
+        params.put("tun_fd_socket", tunFdSocket)
         params.put("auto_bridge", false)
         params.put("system", false)
         return request("connect", params, 60000)

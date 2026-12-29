@@ -5,12 +5,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
-import android.system.Os
-import android.system.OsConstants
 import androidx.core.app.NotificationCompat
+import java.io.File
 import java.util.concurrent.Executors
 
 class VshVpnService : VpnService() {
@@ -89,19 +90,16 @@ class VshVpnService : VpnService() {
 
             val tun = builder.establish() ?: throw RuntimeException("Не удалось создать VPN-интерфейс")
             pfd = tun
-            val fd = tun.fd
-            try {
-                val flags = Os.fcntlInt(tun.fileDescriptor, OsConstants.F_GETFD, 0)
-                Os.fcntlInt(tun.fileDescriptor, OsConstants.F_SETFD, flags and OsConstants.FD_CLOEXEC.inv())
-            } catch (_: Throwable) {
-            }
 
             broadcast("Подключение...", "Запуск ядра", false)
             val bridge = CoreBridge(this)
             if (!bridge.start()) throw RuntimeException("Не найден vshvpn-core")
             core = bridge
 
-            val result = bridge.connect(config, fd)
+            val sockPath = File(filesDir, "tun.sock").absolutePath
+            try { File(sockPath).delete() } catch (_: Throwable) {}
+            startFdSender(sockPath, tun)
+            val result = bridge.connect(config, sockPath)
             val server = result.optString("server", "")
             val exitIp = result.optString("exit_ip", "")
             val detail = buildString {
@@ -215,4 +213,26 @@ class VshVpnService : VpnService() {
     }
 
     @Volatile private var lastDetail: String = ""
+
+    private fun startFdSender(sockPath: String, pfd: ParcelFileDescriptor) {
+        val t = Thread {
+            val deadline = System.currentTimeMillis() + 8000
+            while (System.currentTimeMillis() < deadline) {
+                try {
+                    val sock = LocalSocket()
+                    sock.connect(LocalSocketAddress(sockPath, LocalSocketAddress.Namespace.FILESYSTEM))
+                    sock.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor))
+                    sock.outputStream.write(1)
+                    sock.outputStream.flush()
+                    Thread.sleep(200)
+                    sock.close()
+                    return@Thread
+                } catch (_: Throwable) {
+                    try { Thread.sleep(100) } catch (_: Throwable) { return@Thread }
+                }
+            }
+        }
+        t.isDaemon = true
+        t.start()
+    }
 }

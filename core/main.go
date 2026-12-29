@@ -52,12 +52,13 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 		}, nil
 	case "connect":
 		var p struct {
-			Config     json.RawMessage   `json:"config"`
-			Bridge     json.RawMessage   `json:"bridge"`
-			Bridges    []json.RawMessage `json:"bridges"`
-			AutoBridge bool              `json:"auto_bridge"`
-			System     bool              `json:"system"`
-			TunFD      int               `json:"tun_fd"`
+			Config      json.RawMessage   `json:"config"`
+			Bridge      json.RawMessage   `json:"bridge"`
+			Bridges     []json.RawMessage `json:"bridges"`
+			AutoBridge  bool              `json:"auto_bridge"`
+			System      bool              `json:"system"`
+			TunFD       int               `json:"tun_fd"`
+			TunFDSocket string            `json:"tun_fd_socket"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, errors.New("некорректные параметры подключения")
@@ -65,7 +66,15 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 		if len(p.Config) == 0 {
 			return nil, errors.New("не передан конфиг")
 		}
-		return a.connect(p.Config, p.Bridge, p.Bridges, p.AutoBridge, p.System, p.TunFD)
+		tunFD := p.TunFD
+		if tunFD <= 0 && p.TunFDSocket != "" {
+			fd, err := receiveFD(p.TunFDSocket)
+			if err != nil {
+				return nil, fmt.Errorf("не удалось получить VPN fd: %v", err)
+			}
+			tunFD = fd
+		}
+		return a.connect(p.Config, p.Bridge, p.Bridges, p.AutoBridge, p.System, tunFD)
 	case "disconnect":
 		a.disconnect()
 		return map[string]any{"status": "disconnected"}, nil
