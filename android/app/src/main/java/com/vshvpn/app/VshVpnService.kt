@@ -31,6 +31,8 @@ class VshVpnService : VpnService() {
     private val executor = Executors.newSingleThreadExecutor()
     private var pfd: ParcelFileDescriptor? = null
     private var core: CoreBridge? = null
+    private var trafficThread: Thread? = null
+    @Volatile private var trafficStop = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -102,8 +104,10 @@ class VshVpnService : VpnService() {
             }.ifEmpty { "Туннель активен" }
 
             running = true
+            lastDetail = detail
             updateNotification("Подключено")
             broadcast("Подключено", detail, true)
+            startTrafficLoop(bridge)
         } catch (t: Throwable) {
             val msg = t.message ?: "Ошибка подключения"
             stopVpnInternal(msg)
@@ -118,6 +122,9 @@ class VshVpnService : VpnService() {
 
     private fun stopVpnInternal(message: String?) {
         running = false
+        trafficStop = true
+        try { trafficThread?.interrupt() } catch (_: Throwable) {}
+        trafficThread = null
         try {
             core?.stop()
         } catch (_: Throwable) {
@@ -171,4 +178,32 @@ class VshVpnService : VpnService() {
         intent.putExtra(EXTRA_RUNNING, running)
         sendBroadcast(intent)
     }
+
+    private fun startTrafficLoop(bridge: CoreBridge) {
+        trafficStop = false
+        val t = Thread {
+            while (!trafficStop && running) {
+                try {
+                    val tr = bridge.traffic()
+                    val up = tr.optLong("uplink", 0L)
+                    val down = tr.optLong("downlink", 0L)
+                    val intent = Intent(ACTION_STATUS)
+                    intent.setPackage(packageName)
+                    intent.putExtra(EXTRA_STATUS, "Подключено")
+                    intent.putExtra(EXTRA_DETAIL, lastDetail)
+                    intent.putExtra(EXTRA_RUNNING, true)
+                    intent.putExtra("up", up)
+                    intent.putExtra("down", down)
+                    sendBroadcast(intent)
+                } catch (_: Throwable) {
+                }
+                try { Thread.sleep(1000) } catch (_: Throwable) { break }
+            }
+        }
+        t.isDaemon = true
+        trafficThread = t
+        t.start()
+    }
+
+    @Volatile private var lastDetail: String = ""
 }

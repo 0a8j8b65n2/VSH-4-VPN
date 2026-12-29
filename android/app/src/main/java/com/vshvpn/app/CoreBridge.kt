@@ -81,6 +81,11 @@ class CoreBridge(private val context: Context) {
         return request("status", JSONObject(), 3000)
     }
 
+    @Synchronized
+    fun traffic(): JSONObject {
+        return request("traffic", JSONObject(), 3000)
+    }
+
     private fun request(method: String, params: JSONObject, timeoutMs: Long): JSONObject {
         val p = process ?: throw IllegalStateException("Ядро не запущено")
         if (!p.isAlive) throw IllegalStateException("Ядро не работает")
