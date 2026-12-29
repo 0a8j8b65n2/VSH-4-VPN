@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/xjasonlyu/tun2socks/v2/engine"
@@ -38,7 +39,17 @@ func startTunFD(socksPort, fd int) error {
 	}
 	logPath := fmt.Sprintf("%s/vshvpn-tun-%d.log", os.TempDir(), time.Now().UnixNano())
 	logFile, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	cmd := exec.Command(exe, "--tun-proxy", "--fd", strconv.Itoa(fd), "--socks", strconv.Itoa(socksPort))
+	dupFD, err := syscall.Dup(fd)
+	if err != nil {
+		if logFile != nil {
+			_ = logFile.Close()
+			_ = os.Remove(logPath)
+		}
+		return fmt.Errorf("dup tun fd: %v", err)
+	}
+	tunFile := os.NewFile(uintptr(dupFD), "tun")
+	cmd := exec.Command(exe, "--tun-proxy", "--fd", "3", "--socks", strconv.Itoa(socksPort))
+	cmd.ExtraFiles = []*os.File{tunFile}
 	if logFile != nil {
 		cmd.Stdout = logFile
 		cmd.Stderr = logFile
@@ -48,8 +59,10 @@ func startTunFD(socksPort, fd int) error {
 			_ = logFile.Close()
 			_ = os.Remove(logPath)
 		}
+		_ = tunFile.Close()
 		return err
 	}
+	_ = tunFile.Close()
 	androidTunCmd = cmd
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -61,9 +74,10 @@ func startTunFD(socksPort, fd int) error {
 		b, _ := os.ReadFile(logPath)
 		msg := strings.TrimSpace(string(b))
 		_ = os.Remove(logPath)
-		if len(msg) > 400 {
-			msg = msg[len(msg)-400:]
+		if len(msg) > 500 {
+			msg = msg[len(msg)-500:]
 		}
+		msg = compactError(msg)
 		if msg != "" {
 			return fmt.Errorf("tun proxy exited: %s", msg)
 		}
@@ -77,6 +91,27 @@ func startTunFD(socksPort, fd int) error {
 		}
 	}
 	return nil
+}
+
+func compactError(msg string) string {
+	if msg == "" {
+		return msg
+	}
+	if i := strings.Index(msg, "\"msg\":\""); i >= 0 {
+		rest := msg[i+7:]
+		if j := strings.Index(rest, "\""); j >= 0 {
+			return rest[:j]
+		}
+	}
+	lines := strings.Split(msg, "\n")
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "goroutine ") || strings.HasPrefix(line, "github.com/") || strings.HasPrefix(line, "main.") || strings.HasPrefix(line, "runtime.") {
+			continue
+		}
+		return line
+	}
+	return msg
 }
 
 func stopTunFD() {
