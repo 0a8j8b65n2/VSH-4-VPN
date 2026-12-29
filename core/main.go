@@ -182,6 +182,24 @@ func main() {
 		runNetHelper()
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--tun-proxy" {
+		fd := 0
+		socks := 0
+		for i := 2; i < len(os.Args)-1; i++ {
+			switch os.Args[i] {
+			case "--fd":
+				fmt.Sscanf(os.Args[i+1], "%d", &fd)
+			case "--socks":
+				fmt.Sscanf(os.Args[i+1], "%d", &socks)
+			}
+		}
+		if fd <= 0 || socks <= 0 {
+			fmt.Fprintln(os.Stderr, "tun-proxy: bad args")
+			os.Exit(2)
+		}
+		runTunProxy(fd, socks)
+		return
+	}
 	protoOut := os.Stdout
 	os.Stdout = os.Stderr
 
