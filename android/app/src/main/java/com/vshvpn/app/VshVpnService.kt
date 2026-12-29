@@ -42,7 +42,16 @@ class VshVpnService : VpnService() {
             }
             ACTION_START -> {
                 startForeground(NOTIF_ID, notification("Подключение..."))
-                executor.execute { startVpn(intent.getStringExtra("config") ?: Config.DEFAULT_CONFIG) }
+                executor.execute {
+                    val cfg = intent.getStringExtra("config") ?: Config.DEFAULT_CONFIG
+                    val t = Thread { startVpn(cfg) }
+                    t.start()
+                    try { t.join(45000) } catch (_: Throwable) {}
+                    if (t.isAlive) {
+                        try { core?.stop() } catch (_: Throwable) {}
+                        stopVpn("Таймаут подключения")
+                    }
+                }
                 return START_STICKY
             }
         }

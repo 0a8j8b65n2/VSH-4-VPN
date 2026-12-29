@@ -23,7 +23,8 @@ class CoreBridge(private val context: Context) {
         if (process?.isAlive == true) return true
         stop()
         val bin = File(context.applicationInfo.nativeLibraryDir, "libvshvpn_core.so")
-        if (!bin.canExecute()) return false
+        if (!bin.exists()) throw IllegalStateException("Ядро не найдено: ${bin.absolutePath}")
+        if (!bin.canExecute()) bin.setExecutable(true)
         val pb = ProcessBuilder(bin.absolutePath)
         pb.redirectErrorStream(false)
         val p = pb.start()
@@ -31,6 +32,11 @@ class CoreBridge(private val context: Context) {
         writer = BufferedWriter(OutputStreamWriter(p.outputStream))
         reader = BufferedReader(InputStreamReader(p.inputStream))
         drainErrors(p)
+        Thread.sleep(200)
+        if (!p.isAlive) {
+            val code = try { p.exitValue() } catch (_: Throwable) { -1 }
+            throw IllegalStateException("Ядро завершилось сразу (код $code)")
+        }
         return true
     }
 
@@ -101,9 +107,12 @@ class CoreBridge(private val context: Context) {
         w.flush()
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val line = readLineWithTimeout(r, deadline - System.currentTimeMillis()) ?: break
+            if (!p.isAlive) throw IllegalStateException("Ядро завершилось во время запроса")
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining <= 0) break
+            val line = readLineWithTimeout(r, minOf(remaining, 2000)) ?: continue
             if (line.isBlank()) continue
-            val resp = JSONObject(line)
+            val resp = try { JSONObject(line) } catch (_: Throwable) { continue }
             if (resp.optInt("id") != id) continue
             if (resp.has("error") && !resp.isNull("error")) {
                 val err = resp.optString("error")

@@ -82,6 +82,7 @@ class MainActivity : AppCompatActivity() {
             if (VshVpnService.running) stopVpn() else prepareAndStart()
         }
         importButton.setOnClickListener { importFromClipboard() }
+        findViewById<TextView>(R.id.menuButton).setOnClickListener { showMenu() }
     }
 
     override fun onStart() {
@@ -207,5 +208,31 @@ class MainActivity : AppCompatActivity() {
             i++
         }
         return String.format("%.1f %s", value, units[i])
+    }
+
+    private fun showMenu() {
+        val items = arrayOf("Импорт vless:// из буфера", "Сбросить на Финляндию", "О приложении")
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("VSH VPN")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> importFromClipboard()
+                    1 -> {
+                        config = Config.DEFAULT_CONFIG
+                        configName = Config.DEFAULT_NAME
+                        configDetail = Config.DEFAULT_SERVER
+                        saveConfig()
+                        render(if (VshVpnService.running) "Подключено" else "Не подключено", "Сброшено на Финляндию", VshVpnService.running)
+                    }
+                    2 -> {
+                        androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setTitle("О приложении")
+                            .setMessage("VSH VPN\nAndroid порт (VpnService + Xray core)\nСервер по умолчанию: Finland\nИмпорт: vless:// из буфера")
+                            .setPositiveButton("OK", null)
+                            .show()
+                    }
+                }
+            }
+            .show()
     }
 }
