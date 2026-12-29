@@ -33,6 +33,7 @@ type Session struct {
 	network      string
 	security     string
 	system       bool
+	tunFD        int
 }
 
 func (s *Session) close() {

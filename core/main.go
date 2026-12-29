@@ -57,6 +57,7 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 			Bridges    []json.RawMessage `json:"bridges"`
 			AutoBridge bool              `json:"auto_bridge"`
 			System     bool              `json:"system"`
+			TunFD      int               `json:"tun_fd"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, errors.New("некорректные параметры подключения")
@@ -64,7 +65,7 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 		if len(p.Config) == 0 {
 			return nil, errors.New("не передан конфиг")
 		}
-		return a.connect(p.Config, p.Bridge, p.Bridges, p.AutoBridge, p.System)
+		return a.connect(p.Config, p.Bridge, p.Bridges, p.AutoBridge, p.System, p.TunFD)
 	case "disconnect":
 		a.disconnect()
 		return map[string]any{"status": "disconnected"}, nil
@@ -83,13 +84,20 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 	}
 }
 
-func (a *API) connect(raw, bridge json.RawMessage, bridges []json.RawMessage, autoBridge, system bool) (any, error) {
+func (a *API) connect(raw, bridge json.RawMessage, bridges []json.RawMessage, autoBridge, system bool, tunFD int) (any, error) {
 	a.disconnect()
 	session, err := establishSession(raw, bridge, bridges, autoBridge)
 	if err != nil {
 		return nil, err
 	}
-	if system {
+	if tunFD > 0 {
+		if err := startTunFD(session.socksPort, tunFD); err != nil {
+			session.close()
+			return nil, fmt.Errorf("VPN: %v", err)
+		}
+		session.system = true
+		session.tunFD = tunFD
+	} else if system {
 		ips, err := serverIPv4s(session.server)
 		if err != nil {
 			session.close()
@@ -132,7 +140,9 @@ func (a *API) disconnect() {
 	a.session = nil
 	a.mu.Unlock()
 	if s != nil {
-		if s.system && a.helper != nil {
+		if s.tunFD > 0 {
+			stopTunFD()
+		} else if s.system && a.helper != nil {
 			_ = a.helper.down()
 		}
 		s.close()
