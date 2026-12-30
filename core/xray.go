@@ -512,7 +512,7 @@ func buildAttempts(targetServer string, bridgeRaw json.RawMessage, candidates []
 	return attempts, nil
 }
 
-func establishSession(raw, bridgeRaw json.RawMessage, bridges []json.RawMessage, autoBridge bool, skipVerify bool) (*Session, error) {
+func establishSession(raw, bridgeRaw json.RawMessage, bridges []json.RawMessage, autoBridge bool, skipVerify bool, bypass []string) (*Session, error) {
 	cfg, err := decodeConfig(raw)
 	if err != nil {
 		return nil, err
@@ -528,7 +528,7 @@ func establishSession(raw, bridgeRaw json.RawMessage, bridges []json.RawMessage,
 
 	var failures []string
 	for _, attempt := range attempts {
-		session, startErr := startSession(raw, attempt.outbound, attempt.server)
+		session, startErr := startSession(raw, attempt.outbound, attempt.server, bypass)
 		if startErr != nil {
 			if len(attempts) == 1 {
 				return nil, startErr
@@ -603,6 +603,105 @@ func injectStats(cfg map[string]any) {
 	system["statsOutboundDownlink"] = true
 }
 
+func normalizeBypassDomain(v string) string {
+	v = strings.TrimSpace(strings.ToLower(v))
+	v = strings.TrimPrefix(v, "https://")
+	v = strings.TrimPrefix(v, "http://")
+	v = strings.TrimPrefix(v, "*.")
+	v = strings.Trim(v, "/")
+	if v == "" {
+		return ""
+	}
+	if strings.Contains(v, "/") {
+		v = strings.SplitN(v, "/", 2)[0]
+	}
+	if strings.Contains(v, ":") {
+		host, _, err := net.SplitHostPort(v)
+		if err == nil && host != "" {
+			v = host
+		}
+	}
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	if net.ParseIP(v) != nil {
+		return v
+	}
+	return "domain:" + v
+}
+
+func injectBypass(cfg map[string]any, domains []string) {
+	clean := make([]string, 0, len(domains))
+	seen := map[string]bool{}
+	for _, d := range domains {
+		n := normalizeBypassDomain(d)
+		if n == "" || seen[n] {
+			continue
+		}
+		seen[n] = true
+		clean = append(clean, n)
+	}
+	if len(clean) == 0 {
+		return
+	}
+
+	outbounds, _ := cfg["outbounds"].([]any)
+	hasDirect := false
+	for _, item := range outbounds {
+		o, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if strings.ToLower(stringField(o, "tag")) == "direct" {
+			hasDirect = true
+			break
+		}
+	}
+	if !hasDirect {
+		outbounds = append(outbounds, map[string]any{
+			"tag":      "direct",
+			"protocol": "freedom",
+			"settings": map[string]any{"domainStrategy": "UseIP"},
+		})
+		cfg["outbounds"] = outbounds
+	}
+
+	routing, ok := cfg["routing"].(map[string]any)
+	if !ok {
+		routing = map[string]any{}
+		cfg["routing"] = routing
+	}
+	rules, _ := routing["rules"].([]any)
+
+	domainValues := []any{}
+	ipValues := []any{}
+	for _, v := range clean {
+		if net.ParseIP(v) != nil {
+			ipValues = append(ipValues, v)
+		} else {
+			domainValues = append(domainValues, v)
+		}
+	}
+	newRules := make([]any, 0, len(rules)+2)
+	if len(domainValues) > 0 {
+		newRules = append(newRules, map[string]any{
+			"type":        "field",
+			"domain":      domainValues,
+			"outboundTag": "direct",
+		})
+	}
+	if len(ipValues) > 0 {
+		newRules = append(newRules, map[string]any{
+			"type":        "field",
+			"ip":          ipValues,
+			"outboundTag": "direct",
+		})
+	}
+	newRules = append(newRules, rules...)
+	routing["rules"] = newRules
+}
+
 func waitForPort(port int, timeout time.Duration) bool {
 	if port == 0 {
 		return true
@@ -619,7 +718,7 @@ func waitForPort(port int, timeout time.Duration) bool {
 	return false
 }
 
-func startSession(raw []byte, bridgeOutbound map[string]any, bridgeServer string) (*Session, error) {
+func startSession(raw []byte, bridgeOutbound map[string]any, bridgeServer string, bypass []string) (*Session, error) {
 	cfg, err := decodeConfig(raw)
 	if err != nil {
 		return nil, err
@@ -653,6 +752,7 @@ func startSession(raw []byte, bridgeOutbound map[string]any, bridgeServer string
 	}
 	logCfg["loglevel"] = "info"
 	logCfg["error"] = logPath
+	injectBypass(cfg, bypass)
 	injectStats(cfg)
 
 	payload, err := json.Marshal(cfg)

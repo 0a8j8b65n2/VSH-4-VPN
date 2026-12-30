@@ -386,7 +386,8 @@ void MainScreen::startConnect(const ConfigEntry &entry)
     m_connectedConfigId = entry.id;
     m_connectedBridgeId = entry.bridgeId;
     m_connectedRaw = entry.raw;
-    m_core->connectConfig(entry.raw, systemVpn, bridge, bridges, autoBridge,
+    const QStringList bypass = QSettings().value(QStringLiteral("bypassDomains")).toStringList();
+    m_core->connectConfig(entry.raw, systemVpn, bridge, bridges, autoBridge, bypass,
                           [this](bool ok, const QJsonObject &result, const QString &error) {
         if (!ok) {
             resetDisconnected(QStringLiteral("Ошибка подключения"));
@@ -460,6 +461,9 @@ void MainScreen::openSettingsDialog()
     const QString newPath = dialog.corePath();
     const bool pathChanged = newPath != m_core->configuredPath();
     QSettings().setValue(QStringLiteral("corePath"), newPath);
+    const QStringList bypass = dialog.bypassDomains();
+    const bool bypassChanged = bypass != QSettings().value(QStringLiteral("bypassDomains")).toStringList();
+    QSettings().setValue(QStringLiteral("bypassDomains"), bypass);
     ConfigEntry active;
     const bool hasActive = m_store->activeEntry(&active);
     const bool wasConnected = connected || connecting;
@@ -473,7 +477,7 @@ void MainScreen::openSettingsDialog()
             startConnect(active);
         return;
     }
-    if (modeChanged && wasConnected) {
+    if ((modeChanged || bypassChanged) && wasConnected) {
         resetDisconnected();
         refreshServerCard();
         m_core->disconnect([](bool, const QJsonObject &, const QString &) {});

@@ -28,7 +28,8 @@ public:
     QString coreInfo() const;
 
     void connectConfig(const QJsonObject &config, bool systemVpn, const QJsonObject &bridge,
-                       const QJsonArray &bridges, bool autoBridge, Callback callback);
+                       const QJsonArray &bridges, bool autoBridge, const QStringList &bypassDomains,
+                       Callback callback);
     void disconnect(Callback callback = nullptr);
     void requestTraffic(Callback callback);
     void requestStatus(Callback callback);

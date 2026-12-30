@@ -300,7 +300,8 @@ void CoreClient::handleFinished(int exitCode)
 }
 
 void CoreClient::connectConfig(const QJsonObject &config, bool systemVpn, const QJsonObject &bridge,
-                               const QJsonArray &bridges, bool autoBridge, Callback callback)
+                               const QJsonArray &bridges, bool autoBridge, const QStringList &bypassDomains,
+                               Callback callback)
 {
     QJsonObject params;
     params.insert(QStringLiteral("config"), config);
@@ -310,6 +311,16 @@ void CoreClient::connectConfig(const QJsonObject &config, bool systemVpn, const 
         params.insert(QStringLiteral("bridge"), bridge);
     if (!bridges.isEmpty())
         params.insert(QStringLiteral("bridges"), bridges);
+    if (!bypassDomains.isEmpty()) {
+        QJsonArray bypass;
+        for (const QString &d : bypassDomains) {
+            const QString v = d.trimmed();
+            if (!v.isEmpty())
+                bypass.append(v);
+        }
+        if (!bypass.isEmpty())
+            params.insert(QStringLiteral("bypass_domains"), bypass);
+    }
     sendRequest(QStringLiteral("connect"), params, callback, 130000);
 }
 

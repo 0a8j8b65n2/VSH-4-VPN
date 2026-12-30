@@ -59,6 +59,7 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 			System      bool              `json:"system"`
 			TunFD       int               `json:"tun_fd"`
 			TunFDSocket string            `json:"tun_fd_socket"`
+			Bypass      []string          `json:"bypass_domains"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, errors.New("некорректные параметры подключения")
@@ -74,7 +75,7 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 			}
 			tunFD = fd
 		}
-		return a.connect(p.Config, p.Bridge, p.Bridges, p.AutoBridge, p.System, tunFD)
+		return a.connect(p.Config, p.Bridge, p.Bridges, p.AutoBridge, p.System, tunFD, p.Bypass)
 	case "disconnect":
 		a.disconnect()
 		return map[string]any{"status": "disconnected"}, nil
@@ -93,9 +94,9 @@ func (a *API) handle(method string, params json.RawMessage) (any, error) {
 	}
 }
 
-func (a *API) connect(raw, bridge json.RawMessage, bridges []json.RawMessage, autoBridge, system bool, tunFD int) (any, error) {
+func (a *API) connect(raw, bridge json.RawMessage, bridges []json.RawMessage, autoBridge, system bool, tunFD int, bypass []string) (any, error) {
 	a.disconnect()
-	session, err := establishSession(raw, bridge, bridges, autoBridge, tunFD > 0)
+	session, err := establishSession(raw, bridge, bridges, autoBridge, tunFD > 0, bypass)
 	if err != nil {
 		return nil, err
 	}

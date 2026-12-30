@@ -68,7 +68,7 @@ class CoreBridge(private val context: Context) {
     }
 
     @Synchronized
-    fun connect(config: String, tunFdSocket: String): JSONObject {
+    fun connect(config: String, tunFdSocket: String, bypass: List<String>): JSONObject {
         val params = JSONObject()
         val trimmed = config.trim()
         if (trimmed.startsWith("{")) {
@@ -79,6 +79,14 @@ class CoreBridge(private val context: Context) {
         params.put("tun_fd_socket", tunFdSocket)
         params.put("auto_bridge", false)
         params.put("system", false)
+        if (bypass.isNotEmpty()) {
+            val arr = JSONArray()
+            for (d in bypass) {
+                val v = d.trim()
+                if (v.isNotEmpty()) arr.put(v)
+            }
+            if (arr.length() > 0) params.put("bypass_domains", arr)
+        }
         return request("connect", params, 60000)
     }
 

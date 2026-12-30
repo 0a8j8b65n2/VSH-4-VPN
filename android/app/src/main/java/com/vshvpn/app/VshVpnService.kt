@@ -99,7 +99,10 @@ class VshVpnService : VpnService() {
             val sockPath = File(filesDir, "tun.sock").absolutePath
             try { File(sockPath).delete() } catch (_: Throwable) {}
             startFdSender(sockPath, tun)
-            val result = bridge.connect(config, sockPath)
+            val bypass = getSharedPreferences("vshvpn", MODE_PRIVATE)
+                .getString("bypass", "") ?: ""
+            val bypassList = bypass.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+            val result = bridge.connect(config, sockPath, bypassList)
             val server = result.optString("server", "")
             val exitIp = result.optString("exit_ip", "")
             val detail = buildString {

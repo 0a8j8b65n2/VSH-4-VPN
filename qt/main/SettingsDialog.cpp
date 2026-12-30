@@ -8,7 +8,9 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QVBoxLayout>
 
 SettingsDialog::SettingsDialog(CoreClient *core, const QString &theme, bool systemVpn,
@@ -113,6 +115,18 @@ SettingsDialog::SettingsDialog(CoreClient *core, const QString &theme, bool syst
     proxyLabel->setWordWrap(true);
     proxyLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
 
+    auto *bypassTitle = new QLabel(QStringLiteral("САЙТЫ БЕЗ VPN"));
+    bypassTitle->setObjectName(QStringLiteral("sectionTitle"));
+    auto *bypassHint = new QLabel(QStringLiteral(
+        "Домены или IP, которые должны открываться напрямую (без VPN). По одному на строку."));
+    bypassHint->setObjectName(QStringLiteral("dialogHint"));
+    bypassHint->setWordWrap(true);
+    m_bypassEdit = new QPlainTextEdit;
+    m_bypassEdit->setPlaceholderText(QStringLiteral("youtube.com\nexample.ru\n1.2.3.4"));
+    m_bypassEdit->setMinimumHeight(120);
+    const QStringList saved = QSettings().value(QStringLiteral("bypassDomains")).toStringList();
+    m_bypassEdit->setPlainText(saved.join(QStringLiteral("\n")));
+
     auto *bottom = new QHBoxLayout;
     auto *doneButton = new QPushButton(QStringLiteral("Готово"));
     doneButton->setObjectName(QStringLiteral("primaryButton"));
@@ -133,6 +147,9 @@ SettingsDialog::SettingsDialog(CoreClient *core, const QString &theme, bool syst
     root->addWidget(m_coreStatus);
     root->addWidget(proxyTitle);
     root->addWidget(proxyLabel);
+    root->addWidget(bypassTitle);
+    root->addWidget(bypassHint);
+    root->addWidget(m_bypassEdit);
     root->addStretch();
     root->addLayout(bottom);
 
@@ -174,6 +191,19 @@ QString SettingsDialog::corePath() const
 bool SettingsDialog::systemVpn() const
 {
     return m_systemVpn;
+}
+
+QStringList SettingsDialog::bypassDomains() const
+{
+    QStringList out;
+    const QStringList lines = m_bypassEdit ? m_bypassEdit->toPlainText().split(QChar('\n')) : QStringList();
+    for (const QString &line : lines) {
+        const QString v = line.trimmed();
+        if (!v.isEmpty())
+            out << v;
+    }
+    out.removeDuplicates();
+    return out;
 }
 
 void SettingsDialog::updateCoreStatus()

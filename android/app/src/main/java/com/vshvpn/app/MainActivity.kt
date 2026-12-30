@@ -211,20 +211,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMenu() {
-        val items = arrayOf("Импорт vless:// из буфера", "Сбросить на Финляндию", "О приложении")
+        val items = arrayOf("Импорт vless:// из буфера", "Сайты без VPN", "Сбросить на Финляндию", "О приложении")
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("VSH VPN")
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> importFromClipboard()
-                    1 -> {
+                    1 -> showBypassEditor()
+                    2 -> {
                         config = Config.DEFAULT_CONFIG
                         configName = Config.DEFAULT_NAME
                         configDetail = Config.DEFAULT_SERVER
                         saveConfig()
                         render(if (VshVpnService.running) "Подключено" else "Не подключено", "Сброшено на Финляндию", VshVpnService.running)
                     }
-                    2 -> {
+                    3 -> {
                         androidx.appcompat.app.AlertDialog.Builder(this)
                             .setTitle("О приложении")
                             .setMessage("VSH VPN\nAndroid порт (VpnService + Xray core)\nСервер по умолчанию: Finland\nИмпорт: vless:// из буфера")
@@ -233,6 +234,37 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+            .show()
+    }
+
+    private fun showBypassEditor() {
+        val prefs = getSharedPreferences("vshvpn", MODE_PRIVATE)
+        val current = prefs.getString("bypass", "") ?: ""
+        val input = android.widget.EditText(this)
+        input.setText(current)
+        input.hint = "youtube.com\nexample.ru\n1.2.3.4"
+        input.minLines = 6
+        input.gravity = android.view.Gravity.TOP or android.view.Gravity.START
+        input.setTextColor(ContextCompat.getColor(this, R.color.text))
+        input.setHintTextColor(ContextCompat.getColor(this, R.color.muted))
+        input.setBackgroundColor(ContextCompat.getColor(this, R.color.card))
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        input.setPadding(pad, pad, pad, pad)
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Сайты без VPN")
+            .setMessage("Домены или IP, которые должны открываться напрямую. По одному на строку.")
+            .setView(input)
+            .setPositiveButton("Сохранить") { _, _ ->
+                val value = input.text.toString()
+                    .split("\n")
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .joinToString("\n")
+                prefs.edit().putString("bypass", value).apply()
+                Toast.makeText(this, "Список сохранён. Переподключите VPN для применения.", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Отмена", null)
             .show()
     }
 }
